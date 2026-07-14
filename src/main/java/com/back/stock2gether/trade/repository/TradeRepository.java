@@ -1,0 +1,8 @@
+package com.back.stock2gether.trade.repository;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import com.back.stock2gether.trade.entity.Trade;
+
+public interface TradeRepository extends JpaRepository<Trade, Long> {
+}
