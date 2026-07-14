@@ -1,1 +1,1 @@
-rootProject.name = "stock2gether-be"
+rootProject.name = "backend"

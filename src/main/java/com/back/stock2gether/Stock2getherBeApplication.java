@@ -12,10 +12,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @EnableCaching
 @EnableAsync
-public class Together02BeApplication {
+public class Stock2getherBeApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(Together02BeApplication.class, args);
+		SpringApplication.run(Stock2getherBeApplication.class, args);
 	}
 
 }

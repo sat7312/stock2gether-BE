@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class Together02BeApplicationTests {
+class Stock2getherBeApplicationTests {
 
 	@Test
 	void contextLoads() {
