@@ -6,7 +6,7 @@ plugins {
 
 group = "com.back"
 version = "0.0.1-SNAPSHOT"
-description = "together-02-be"
+description = "stock2gether-BE"
 
 java {
     toolchain {

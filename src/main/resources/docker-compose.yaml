@@ -1,9 +1,9 @@
-version: '3.8'
+name: stock2gether
 
 services:
   mysql:
     image: mysql:8.0
-    container_name: together02-mysql
+    container_name: stock2gether-mysql
     ports:
       - "3306:3306"
     environment:
