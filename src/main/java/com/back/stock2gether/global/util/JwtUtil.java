@@ -30,7 +30,7 @@ public class JwtUtil {
         Date issuedAt = new Date();
         Date expiration = new Date(issuedAt.getTime() + 1000L * expireSeconds);
 
-        Key secretKey = Keys.hmacShaKeyFor(secret.getBytes());
+        Key secretKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
 
         return Jwts.builder()
                 .claims(claims)

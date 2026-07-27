@@ -5,7 +5,6 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -18,11 +17,13 @@ import java.util.List;
 import java.util.Map;
 
 @Component
-@RequiredArgsConstructor
 public class CustomAuthenticationFilter extends OncePerRequestFilter {
 
-    @Value("${jwt.secret}")
-    private String jwtSecret;
+    private final String jwtSecret;
+
+    public CustomAuthenticationFilter(@Value("${jwt.secret}") String jwtSecret) {
+        this.jwtSecret = jwtSecret;
+    }
 
     @Override
     protected void doFilterInternal(
@@ -54,10 +55,12 @@ public class CustomAuthenticationFilter extends OncePerRequestFilter {
         // JWT 검증 후 유효하면 Security Context에 저장
         if (payload != null) {
             Object idClaim = payload.get("id");
-            String username = (String) payload.get("username");
-            String nickname = (String) payload.get("nickname");
+            Object usernameClaim = payload.get("username");
+            Object nicknameClaim = payload.get("nickname");
 
-            if (idClaim instanceof Number id && username != null && nickname != null) {
+            if (idClaim instanceof Number id
+                    && usernameClaim instanceof String username
+                    && nicknameClaim instanceof String nickname) {
                 SecurityUser userDetails = new SecurityUser(
                         id.longValue(),
                         username,

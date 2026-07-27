@@ -3,6 +3,7 @@ package com.back.stock2gether.users;
 import com.back.stock2gether.asset.entity.UserAccount;
 import com.back.stock2gether.asset.repository.UserAccountRepository;
 import com.back.stock2gether.global.util.JwtUtil;
+import com.back.stock2gether.global.util.TokenHashUtil;
 import com.back.stock2gether.ranking.service.RankingSeasonService;
 import com.back.stock2gether.users.dto.request.LoginReq;
 import com.back.stock2gether.users.dto.request.SignupReq;
@@ -14,7 +15,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -37,14 +37,19 @@ class UsersServiceTest {
     @Mock PasswordEncoder passwordEncoder;
     @Mock RankingSeasonService rankingSeasonService;
 
-    @InjectMocks
     UsersService usersService;
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(usersService, "jwtSecret", "test-secret-key-must-be-32-bytes!!");
-        ReflectionTestUtils.setField(usersService, "accessExpireSeconds", 900L);
-        ReflectionTestUtils.setField(usersService, "refreshExpireSeconds", 604800L);
+        usersService = new UsersService(
+                usersRepository,
+                userAccountRepository,
+                passwordEncoder,
+                rankingSeasonService,
+                "test-secret-key-must-be-32-bytes!!",
+                900L,
+                604800L
+        );
     }
 
     @Test
@@ -94,6 +99,21 @@ class UsersServiceTest {
     }
 
     @Test
+    @DisplayName("비밀번호 암호화 실패 — IllegalArgumentException 발생")
+    void passwordEncodingFailure_throwsIllegalArgumentException() {
+        SignupReq req = new SignupReq("testuser", "password1!", "password1!", "닉네임");
+
+        when(usersRepository.findByUsername("testuser")).thenReturn(Optional.empty());
+        when(passwordEncoder.encode("password1!")).thenReturn(null);
+
+        assertThatThrownBy(() -> usersService.signup(req))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("비밀번호 암호화에 실패했습니다.");
+
+        verify(usersRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("정상 로그인 — AccessToken, RefreshToken 반환 및 DB 저장")
     void t4() {
         LoginReq req = new LoginReq("testuser", "password1!");
@@ -112,7 +132,7 @@ class UsersServiceTest {
         assertThat(((Number) payload.get("id")).longValue()).isEqualTo(1L);
         assertThat(payload.get("username")).isEqualTo("testuser");
         assertThat(payload.get("nickname")).isEqualTo("닉네임");
-        assertThat(user.getRefreshToken()).isEqualTo(tokens[1]);
+        assertThat(user.getRefreshToken()).isEqualTo(TokenHashUtil.sha256(tokens[1]));
         assertThat(user.getRefreshTokenExpiration()).isAfter(LocalDateTime.now());
     }
 
@@ -146,9 +166,10 @@ class UsersServiceTest {
     @DisplayName("정상 로그아웃 — RefreshToken 초기화")
     void t7() {
         Users user = new Users("testuser", "encoded", "닉네임");
-        user.updateRefreshToken("valid-token", LocalDateTime.now().plusDays(7));
+        user.updateRefreshToken(TokenHashUtil.sha256("valid-token"), LocalDateTime.now().plusDays(7));
 
-        when(usersRepository.findByRefreshToken("valid-token")).thenReturn(Optional.of(user));
+        when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("valid-token")))
+                .thenReturn(Optional.of(user));
 
         usersService.logout("valid-token");
 
@@ -159,7 +180,8 @@ class UsersServiceTest {
     @Test
     @DisplayName("존재하지 않는 RefreshToken으로 로그아웃 — IllegalArgumentException 발생")
     void t8() {
-        when(usersRepository.findByRefreshToken("invalid-token")).thenReturn(Optional.empty());
+        when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("invalid-token")))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> usersService.logout("invalid-token"))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -171,9 +193,10 @@ class UsersServiceTest {
     void t9() {
         Users user = new Users("testuser", "encoded", "닉네임");
         ReflectionTestUtils.setField(user, "id", 1L);
-        user.updateRefreshToken("old-token", LocalDateTime.now().plusDays(7));
+        user.updateRefreshToken(TokenHashUtil.sha256("old-token"), LocalDateTime.now().plusDays(7));
 
-        when(usersRepository.findByRefreshToken("old-token")).thenReturn(Optional.of(user));
+        when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("old-token")))
+                .thenReturn(Optional.of(user));
 
         String[] tokens = usersService.reissueToken("old-token");
         Map<String, Object> payload = JwtUtil.payloadOrNull(tokens[0], "test-secret-key-must-be-32-bytes!!");
@@ -184,13 +207,14 @@ class UsersServiceTest {
         assertThat(((Number) payload.get("id")).longValue()).isEqualTo(1L);
         assertThat(payload.get("username")).isEqualTo("testuser");
         assertThat(payload.get("nickname")).isEqualTo("닉네임");
-        assertThat(user.getRefreshToken()).isEqualTo(tokens[1]);
+        assertThat(user.getRefreshToken()).isEqualTo(TokenHashUtil.sha256(tokens[1]));
     }
 
     @Test
     @DisplayName("존재하지 않는 RefreshToken으로 재발급 — IllegalArgumentException 발생")
     void t10() {
-        when(usersRepository.findByRefreshToken("ghost-token")).thenReturn(Optional.empty());
+        when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("ghost-token")))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> usersService.reissueToken("ghost-token"))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -201,11 +225,26 @@ class UsersServiceTest {
     @DisplayName("만료된 RefreshToken — IllegalArgumentException 발생")
     void t11() {
         Users user = new Users("testuser", "encoded", "닉네임");
-        user.updateRefreshToken("expired-token", LocalDateTime.now().minusSeconds(1));
+        user.updateRefreshToken(TokenHashUtil.sha256("expired-token"), LocalDateTime.now().minusSeconds(1));
 
-        when(usersRepository.findByRefreshToken("expired-token")).thenReturn(Optional.of(user));
+        when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("expired-token")))
+                .thenReturn(Optional.of(user));
 
         assertThatThrownBy(() -> usersService.reissueToken("expired-token"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("리프레시 토큰이 만료되었습니다.");
+    }
+
+    @Test
+    @DisplayName("만료시간이 없는 RefreshToken — IllegalArgumentException 발생")
+    void t12() {
+        Users user = new Users("testuser", "encoded", "닉네임");
+        ReflectionTestUtils.setField(user, "refreshToken", TokenHashUtil.sha256("missing-expiration-token"));
+
+        when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("missing-expiration-token")))
+                .thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> usersService.reissueToken("missing-expiration-token"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("리프레시 토큰이 만료되었습니다.");
     }

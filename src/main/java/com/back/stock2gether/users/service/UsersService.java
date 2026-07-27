@@ -3,12 +3,12 @@ package com.back.stock2gether.users.service;
 import com.back.stock2gether.asset.entity.UserAccount;
 import com.back.stock2gether.asset.repository.UserAccountRepository;
 import com.back.stock2gether.global.util.JwtUtil;
+import com.back.stock2gether.global.util.TokenHashUtil;
 import com.back.stock2gether.ranking.service.RankingSeasonService;
 import com.back.stock2gether.users.dto.request.LoginReq;
 import com.back.stock2gether.users.dto.request.SignupReq;
 import com.back.stock2gether.users.entity.Users;
 import com.back.stock2gether.users.repository.UsersRepository;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class UsersService {
 
     private final UsersRepository usersRepository;
@@ -31,14 +30,27 @@ public class UsersService {
 
     private static final long INITIAL_DEPOSIT = 50_000_000L;
 
-    @Value("${jwt.secret}")
-    private String jwtSecret;
+    private final String jwtSecret;
+    private final long accessExpireSeconds;
+    private final long refreshExpireSeconds;
 
-    @Value("${jwt.access-expire-seconds}")
-    private long accessExpireSeconds;
-
-    @Value("${jwt.refresh-expire-seconds}")
-    private long refreshExpireSeconds;
+    public UsersService(
+            UsersRepository usersRepository,
+            UserAccountRepository userAccountRepository,
+            PasswordEncoder passwordEncoder,
+            RankingSeasonService rankingSeasonService,
+            @Value("${jwt.secret}") String jwtSecret,
+            @Value("${jwt.access-expire-seconds}") long accessExpireSeconds,
+            @Value("${jwt.refresh-expire-seconds}") long refreshExpireSeconds
+    ) {
+        this.usersRepository = usersRepository;
+        this.userAccountRepository = userAccountRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.rankingSeasonService = rankingSeasonService;
+        this.jwtSecret = jwtSecret;
+        this.accessExpireSeconds = accessExpireSeconds;
+        this.refreshExpireSeconds = refreshExpireSeconds;
+    }
 
     @Transactional
     public void signup(SignupReq req) {
@@ -51,10 +63,15 @@ public class UsersService {
             throw new IllegalArgumentException("비밀번호가 일치하지 않습니다.");
         }
 
+        String encodedPassword = passwordEncoder.encode(req.password());
+        if (encodedPassword == null) {
+            throw new IllegalArgumentException("비밀번호 암호화에 실패했습니다.");
+        }
+
         // db에 [회원가입 한 user] 저장
         Users user = new Users(
                 req.username(),
-                passwordEncoder.encode(req.password()),
+                encodedPassword,
                 req.nickname()
         );
 
@@ -90,7 +107,7 @@ public class UsersService {
         // RefreshToken 발급
         String refreshToken = UUID.randomUUID().toString();
         user.updateRefreshToken(
-                refreshToken,
+                TokenHashUtil.sha256(refreshToken),
                 LocalDateTime.now().plusSeconds(refreshExpireSeconds)
         );
 
@@ -101,7 +118,7 @@ public class UsersService {
     public void logout(String refreshToken) {
 
         Users user = usersRepository
-                .findByRefreshToken(refreshToken)
+                .findByRefreshToken(TokenHashUtil.sha256(refreshToken))
                 .orElseThrow(
                         () -> new IllegalArgumentException("유효하지 않은 리프레시 토큰입니다.")
                 );
@@ -113,13 +130,13 @@ public class UsersService {
     public String[] reissueToken(String refreshToken) {
 
         Users user = usersRepository
-                .findByRefreshToken(refreshToken)
+                .findByRefreshToken(TokenHashUtil.sha256(refreshToken))
                 .orElseThrow(
                         () -> new IllegalArgumentException("유효하지 않은 리프레시 토큰입니다.")
                 );
 
-        // 만료시간(10시) < 현재시간(11시)
-        if (user.getRefreshTokenExpiration().isBefore(LocalDateTime.now())) {
+        LocalDateTime refreshTokenExpiration = user.getRefreshTokenExpiration();
+        if (refreshTokenExpiration == null || refreshTokenExpiration.isBefore(LocalDateTime.now())) {
             throw new IllegalArgumentException("리프레시 토큰이 만료되었습니다.");
         }
 
@@ -133,7 +150,7 @@ public class UsersService {
         // RefreshToken 갱신
         String newRefreshToken = UUID.randomUUID().toString();
         user.updateRefreshToken(
-                newRefreshToken,
+                TokenHashUtil.sha256(newRefreshToken),
                 LocalDateTime.now().plusSeconds(refreshExpireSeconds)
         );
 
