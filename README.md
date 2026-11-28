@@ -51,6 +51,8 @@ Authorization: Bearer <Access Token>
 | 저장 | 저장하지 않음 | DB에 SHA-256 해시만 저장 |
 
 - 재발급 시 기존 Refresh Token을 새 토큰으로 교체(Rotation)해, 교체 전 토큰은 DB 조회에 실패하고 거부됩니다.
+- 교체는 저장된 토큰이 요청한 토큰일 때만 바꾸는 조건부 UPDATE(`rotateRefreshToken`)로 합니다. 같은 토큰으로 재발급이 동시에 들어와도 한 요청만 새 토큰을 받습니다. 이 프로젝트에는 Redis가 없어서 분산 락을 들이는 대신 기존 컬럼에 대한 UPDATE 한 번으로 해결했습니다. (프로젝트 종료 후 보강)
+- 재발급 실패(없는 토큰, 만료, 동시 요청에서 밀림, 쿠키 없음)는 401로 응답합니다.
 - 로그아웃 시 DB와 쿠키에서 함께 제거합니다.
 - DB에는 해시만 남기 때문에 DB가 노출돼도 원문 토큰을 재사용할 수 없습니다. (프로젝트 종료 후 원문 저장에서 해시 저장으로 보강)
 
@@ -64,11 +66,19 @@ Authorization: Bearer <Access Token>
 | [`global/util/JwtUtil.java`](src/main/java/com/back/stock2gether/global/util/JwtUtil.java) | JWT 생성·검증 |
 | [`global/util/TokenHashUtil.java`](src/main/java/com/back/stock2gether/global/util/TokenHashUtil.java) | Refresh Token SHA-256 해시 |
 | [`users/service/UsersService.java`](src/main/java/com/back/stock2gether/users/service/UsersService.java) | 로그인·재발급·로그아웃 |
+| [`users/repository/UsersRepository.java`](src/main/java/com/back/stock2gether/users/repository/UsersRepository.java) | Refresh Token 조건부 교체 쿼리 |
 
 ### 테스트
 
-인증 관련 단위 테스트 25개 (`UsersServiceTest` 13, `CustomAuthenticationFilterTest` 7, `JwtUtilTest` 5)
+인증 관련 테스트 30개
+
+- 단위 테스트: `UsersServiceTest` 15, `CustomAuthenticationFilterTest` 7, `JwtUtilTest` 5
+- 재발급 보강 테스트: `RefreshTokenReissueConcurrencyTest` 1 (JPA 슬라이스, 임베디드 H2), `UsersControllerReissueTest` 2 (401 응답)
+  - 동시 재발급 테스트는 같은 토큰으로 요청 10건을 동시에 보내 1건만 교체되는지 확인합니다. 수정 전 코드에서는 10건 모두 성공해 실패합니다.
 
 ```bash
-./gradlew test --tests '*UsersServiceTest' --tests '*CustomAuthenticationFilterTest' --tests '*JwtUtilTest'
+./gradlew test --tests '*UsersServiceTest' --tests '*CustomAuthenticationFilterTest' --tests '*JwtUtilTest' \
+  --tests '*RefreshTokenReissueConcurrencyTest' --tests '*UsersControllerReissueTest'
 ```
+
+> 기본 프로필이 `prod`라서 `@SpringBootTest` 기반 테스트는 운영 설정을 읽습니다. 위 테스트는 운영 설정 없이 실행됩니다.
