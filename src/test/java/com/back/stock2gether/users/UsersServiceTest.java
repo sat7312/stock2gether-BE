@@ -2,6 +2,7 @@ package com.back.stock2gether.users;
 
 import com.back.stock2gether.asset.entity.UserAccount;
 import com.back.stock2gether.asset.repository.UserAccountRepository;
+import com.back.stock2gether.global.exception.InvalidRefreshTokenException;
 import com.back.stock2gether.global.util.JwtUtil;
 import com.back.stock2gether.global.util.TokenHashUtil;
 import com.back.stock2gether.ranking.service.RankingSeasonService;
@@ -27,6 +28,9 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -197,6 +201,9 @@ class UsersServiceTest {
 
         when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("old-token")))
                 .thenReturn(Optional.of(user));
+        when(usersRepository.rotateRefreshToken(
+                eq(1L), eq(TokenHashUtil.sha256("old-token")), anyString(), any(LocalDateTime.class), any(LocalDateTime.class)))
+                .thenReturn(1);
 
         String[] tokens = usersService.reissueToken("old-token");
         Map<String, Object> payload = JwtUtil.payloadOrNull(tokens[0], "test-secret-key-must-be-32-bytes!!");
@@ -207,22 +214,24 @@ class UsersServiceTest {
         assertThat(((Number) payload.get("id")).longValue()).isEqualTo(1L);
         assertThat(payload.get("username")).isEqualTo("testuser");
         assertThat(payload.get("nickname")).isEqualTo("닉네임");
-        assertThat(user.getRefreshToken()).isEqualTo(TokenHashUtil.sha256(tokens[1]));
+        verify(usersRepository).rotateRefreshToken(
+                eq(1L), eq(TokenHashUtil.sha256("old-token")), eq(TokenHashUtil.sha256(tokens[1])),
+                any(LocalDateTime.class), any(LocalDateTime.class));
     }
 
     @Test
-    @DisplayName("존재하지 않는 RefreshToken으로 재발급 — IllegalArgumentException 발생")
+    @DisplayName("존재하지 않는 RefreshToken으로 재발급 — InvalidRefreshTokenException 발생")
     void t10() {
         when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("ghost-token")))
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> usersService.reissueToken("ghost-token"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(InvalidRefreshTokenException.class)
                 .hasMessage("유효하지 않은 리프레시 토큰입니다.");
     }
 
     @Test
-    @DisplayName("만료된 RefreshToken — IllegalArgumentException 발생")
+    @DisplayName("만료된 RefreshToken — InvalidRefreshTokenException 발생")
     void t11() {
         Users user = new Users("testuser", "encoded", "닉네임");
         user.updateRefreshToken(TokenHashUtil.sha256("expired-token"), LocalDateTime.now().minusSeconds(1));
@@ -231,12 +240,12 @@ class UsersServiceTest {
                 .thenReturn(Optional.of(user));
 
         assertThatThrownBy(() -> usersService.reissueToken("expired-token"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(InvalidRefreshTokenException.class)
                 .hasMessage("리프레시 토큰이 만료되었습니다.");
     }
 
     @Test
-    @DisplayName("만료시간이 없는 RefreshToken — IllegalArgumentException 발생")
+    @DisplayName("만료시간이 없는 RefreshToken — InvalidRefreshTokenException 발생")
     void t12() {
         Users user = new Users("testuser", "encoded", "닉네임");
         ReflectionTestUtils.setField(user, "refreshToken", TokenHashUtil.sha256("missing-expiration-token"));
@@ -245,7 +254,33 @@ class UsersServiceTest {
                 .thenReturn(Optional.of(user));
 
         assertThatThrownBy(() -> usersService.reissueToken("missing-expiration-token"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(InvalidRefreshTokenException.class)
                 .hasMessage("리프레시 토큰이 만료되었습니다.");
+    }
+
+    @Test
+    @DisplayName("다른 요청이 먼저 토큰을 교체했으면 — InvalidRefreshTokenException 발생, 새 토큰 미발급")
+    void t13() {
+        Users user = new Users("testuser", "encoded", "닉네임");
+        ReflectionTestUtils.setField(user, "id", 1L);
+        user.updateRefreshToken(TokenHashUtil.sha256("raced-token"), LocalDateTime.now().plusDays(7));
+
+        when(usersRepository.findByRefreshToken(TokenHashUtil.sha256("raced-token")))
+                .thenReturn(Optional.of(user));
+        when(usersRepository.rotateRefreshToken(
+                anyLong(), anyString(), anyString(), any(LocalDateTime.class), any(LocalDateTime.class)))
+                .thenReturn(0);
+
+        assertThatThrownBy(() -> usersService.reissueToken("raced-token"))
+                .isInstanceOf(InvalidRefreshTokenException.class)
+                .hasMessage("유효하지 않은 리프레시 토큰입니다.");
+    }
+
+    @Test
+    @DisplayName("RefreshToken 쿠키가 없으면 — InvalidRefreshTokenException 발생")
+    void t14() {
+        assertThatThrownBy(() -> usersService.reissueToken(null))
+                .isInstanceOf(InvalidRefreshTokenException.class);
+        verifyNoInteractions(usersRepository);
     }
 }
