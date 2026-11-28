@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.back.stock2gether.global.apiRes.ApiRes;
 import com.back.stock2gether.global.exception.DuplicateRequestException;
+import com.back.stock2gether.global.exception.InvalidRefreshTokenException;
 
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.ConstraintViolationException;
@@ -47,6 +48,13 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(DuplicateRequestException.class)
 	public ResponseEntity<ApiRes<Void>> handleDuplicateRequest(DuplicateRequestException e) {
 		return ResponseEntity.status(HttpStatus.CONFLICT)
+			.body(new ApiRes<>(e.getMessage(), null));
+	}
+
+	// 인증 정보가 무효한 경우이므로 보호 API의 인증 실패와 같은 401로 응답
+	@ExceptionHandler(InvalidRefreshTokenException.class)
+	public ResponseEntity<ApiRes<Void>> handleInvalidRefreshToken(InvalidRefreshTokenException e) {
+		return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
 			.body(new ApiRes<>(e.getMessage(), null));
 	}
 

@@ -49,7 +49,8 @@ public class UsersController {
     @PostMapping("/token")
     @Operation(summary = "토큰 재발급")
     public ResponseEntity<ApiRes<UsersRes>> reissueToken(
-            @CookieValue(name = RefreshTokenCookieManager.COOKIE_NAME) String refreshToken,
+            // 쿠키가 없을 때도 500이 아니라 401로 응답하도록 서비스에서 검증한다.
+            @CookieValue(name = RefreshTokenCookieManager.COOKIE_NAME, required = false) String refreshToken,
             HttpServletResponse response
     ) {
         String[] tokens = usersService.reissueToken(refreshToken);

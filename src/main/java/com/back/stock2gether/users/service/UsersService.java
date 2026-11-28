@@ -2,6 +2,7 @@ package com.back.stock2gether.users.service;
 
 import com.back.stock2gether.asset.entity.UserAccount;
 import com.back.stock2gether.asset.repository.UserAccountRepository;
+import com.back.stock2gether.global.exception.InvalidRefreshTokenException;
 import com.back.stock2gether.global.util.JwtUtil;
 import com.back.stock2gether.global.util.TokenHashUtil;
 import com.back.stock2gether.ranking.service.RankingSeasonService;
@@ -129,15 +130,35 @@ public class UsersService {
     @Transactional
     public String[] reissueToken(String refreshToken) {
 
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw new InvalidRefreshTokenException("유효하지 않은 리프레시 토큰입니다.");
+        }
+
+        String oldRefreshTokenHash = TokenHashUtil.sha256(refreshToken);
         Users user = usersRepository
-                .findByRefreshToken(TokenHashUtil.sha256(refreshToken))
+                .findByRefreshToken(oldRefreshTokenHash)
                 .orElseThrow(
-                        () -> new IllegalArgumentException("유효하지 않은 리프레시 토큰입니다.")
+                        () -> new InvalidRefreshTokenException("유효하지 않은 리프레시 토큰입니다.")
                 );
 
+        LocalDateTime now = LocalDateTime.now();
         LocalDateTime refreshTokenExpiration = user.getRefreshTokenExpiration();
-        if (refreshTokenExpiration == null || refreshTokenExpiration.isBefore(LocalDateTime.now())) {
-            throw new IllegalArgumentException("리프레시 토큰이 만료되었습니다.");
+        if (refreshTokenExpiration == null || refreshTokenExpiration.isBefore(now)) {
+            throw new InvalidRefreshTokenException("리프레시 토큰이 만료되었습니다.");
+        }
+
+        // RefreshToken 교체: 조회 후 dirty checking으로 덮어쓰면 동시 요청이 모두 통과하므로
+        // 저장된 토큰이 요청한 토큰일 때만 바꾸는 조건부 UPDATE로 한 요청만 교체한다.
+        String newRefreshToken = UUID.randomUUID().toString();
+        int rotated = usersRepository.rotateRefreshToken(
+                user.getId(),
+                oldRefreshTokenHash,
+                TokenHashUtil.sha256(newRefreshToken),
+                now.plusSeconds(refreshExpireSeconds),
+                now
+        );
+        if (rotated == 0) {
+            throw new InvalidRefreshTokenException("유효하지 않은 리프레시 토큰입니다.");
         }
 
         // AccessToken 갱신
@@ -145,13 +166,6 @@ public class UsersService {
                 jwtSecret,
                 accessExpireSeconds,
                 createAccessTokenBody(user)
-        );
-
-        // RefreshToken 갱신
-        String newRefreshToken = UUID.randomUUID().toString();
-        user.updateRefreshToken(
-                TokenHashUtil.sha256(newRefreshToken),
-                LocalDateTime.now().plusSeconds(refreshExpireSeconds)
         );
 
         return new String[]{newAccessToken, newRefreshToken};
